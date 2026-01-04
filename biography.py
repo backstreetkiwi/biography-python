@@ -1,0 +1,66 @@
+import os
+import argparse
+from mediafiles import create_media_file
+
+class Command:
+    def __init__(self, name, required_attrs, handler):
+        self.name = name
+        self.required_attrs = required_attrs
+        self.handler = handler
+
+
+def handle_inspect_file(args):
+    if not os.path.isfile(args.file):
+        print(f"Error: '{args.file}' is not a valid file.")
+        return
+    print(f"Inspecting file: {args.file}...")
+    media_file = create_media_file(args.file)
+    print(f"{media_file}")
+    for key, value in media_file.raw_metadata.items():
+        print(f"{key:<50}: {value}")
+
+
+def handle_inspect_folder(args):
+    if not os.path.isdir(args.folder):
+        print(f"Error: '{args.folder}' is not a valid folder.")
+        return
+    print(f"Inspecting folder: {args.folder}...")
+    media_files = []
+    for filename in os.listdir(args.folder):
+        file_path = os.path.join(args.folder, filename)
+        media_file = create_media_file(file_path)
+        if media_file:
+            media_files.append(media_file)
+    print(f"{'Filename':60} {'Type':20} {'EXIF Timestamp':30} {'Camera Model':30}")
+    print("-" * 140)
+    for media_file in media_files:
+        print(f"{media_file.fq_path:60} {media_file.media_type.name:20} {str(media_file.timestamp):30} {media_file.raw_metadata.get('Model', media_file.raw_metadata.get('model', ''))}")
+
+def main():
+
+    commands = [
+        Command("list", ["folder"], handle_inspect_folder),
+        Command("inspect", ["file"], handle_inspect_file),
+    ]
+
+    parser = argparse.ArgumentParser(description="Biography Tools")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    inspect_parser = subparsers.add_parser("list", help="List media files in given folder.")
+    inspect_parser.add_argument("folder", help="Folder to list")
+    inspect_parser = subparsers.add_parser("inspect", help="Inspect given media file.")
+    inspect_parser.add_argument("file", help="File to inspect")
+
+    args = parser.parse_args()
+
+    for cmd in commands:
+        if args.command == cmd.name:
+            missing = [attr for attr in cmd.required_attrs if not hasattr(args, attr)]
+            if missing:
+                print(f"Missing required attributes: {', '.join(missing)}")
+                exit(1)
+            cmd.handler(args)
+            break
+
+if __name__ == "__main__":
+    main()
