@@ -77,6 +77,12 @@ def create_media_file(fq_path: str):
     model = media_file.raw_metadata.get('Model', media_file.raw_metadata.get('model', media_file.raw_metadata.get('comapplequicktimemodel', '')))
     media_file.camera = f"{make} {model}".strip()
 
+    # If there is a timestamp, we set a suggested filename
+    if media_file.timestamp:
+        media_file.suggested_filename = f"{media_file.timestamp.strftime('%Y-%m-%d_%H-%M-%S')}-{int(media_file.timestamp.microsecond / 1000):03d}.{media_file.media_type.standard_extension}"
+    else:
+        media_file.suggested_filename = "-"
+
     return media_file
 
 
@@ -95,7 +101,10 @@ def set_timestamp_from_raw_metadata(media_file: MediaFile):
     # EXIF
     if 'DateTimeOriginal' in media_file.raw_metadata:
         media_file.timestamp = get_exif_datetime(media_file.raw_metadata['DateTimeOriginal'])
-    
+
+    if 'SubsecTimeOriginal' in media_file.raw_metadata and media_file.raw_metadata['SubsecTimeOriginal'] is not None and len(media_file.raw_metadata['SubsecTimeOriginal']) == 3:
+        media_file.timestamp = media_file.timestamp.replace(microsecond=int(media_file.raw_metadata['SubsecTimeOriginal']) * 1000)
+
     # Apple QuickTime from iPhone
     elif 'comapplequicktimecreationdate' in media_file.raw_metadata:
         media_file.timestamp = get_apple_quicktime_creation_date(media_file.raw_metadata['comapplequicktimecreationdate'])
