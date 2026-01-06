@@ -72,6 +72,11 @@ def create_media_file(fq_path: str):
     # Set the timestamp from the raw metadata
     set_timestamp_from_raw_metadata(media_file)
 
+    # Set the camera model from the raw metadata
+    make = media_file.raw_metadata.get('Make', media_file.raw_metadata.get('make', media_file.raw_metadata.get('comapplequicktimemake', '')))
+    model = media_file.raw_metadata.get('Model', media_file.raw_metadata.get('model', media_file.raw_metadata.get('comapplequicktimemodel', '')))
+    media_file.camera = f"{make} {model}".strip()
+
     return media_file
 
 

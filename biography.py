@@ -31,10 +31,11 @@ def handle_inspect_folder(args):
         media_file = create_media_file(file_path)
         if media_file:
             media_files.append(media_file)
-    print(f"{'Filename':60} {'Type':20} {'EXIF Timestamp':30} {'Camera Model':30}")
-    print("-" * 140)
+    media_files.sort(key=lambda mf: (mf.timestamp))
+    print(f"{'Filename':60} {'Type':20} {'EXIF Timestamp':30} {'Camera Model':40}")
+    print("-" * 150)
     for media_file in media_files:
-        print(f"{media_file.fq_path:60} {media_file.media_type.name:20} {str(media_file.timestamp):30} {media_file.raw_metadata.get('Model', media_file.raw_metadata.get('model', ''))}")
+        print(f"{media_file.fq_path:60} {media_file.media_type.name:20} {str(media_file.timestamp):30} {media_file.camera:40}")
 
 def main():
 
