@@ -102,8 +102,23 @@ def set_timestamp_from_raw_metadata(media_file: MediaFile):
     if 'DateTimeOriginal' in media_file.raw_metadata:
         media_file.timestamp = get_exif_datetime(media_file.raw_metadata['DateTimeOriginal'])
 
-    if 'SubsecTimeOriginal' in media_file.raw_metadata and media_file.raw_metadata['SubsecTimeOriginal'] is not None and len(media_file.raw_metadata['SubsecTimeOriginal']) == 3:
-        media_file.timestamp = media_file.timestamp.replace(microsecond=int(media_file.raw_metadata['SubsecTimeOriginal']) * 1000)
+    if 'SubsecTimeOriginal' in media_file.raw_metadata and media_file.raw_metadata['SubsecTimeOriginal'] is not None:
+        subsec = media_file.raw_metadata['SubsecTimeOriginal']
+        try:
+            subsec_int = int(subsec)
+            # Scale to microseconds based on digit count
+            if len(subsec) == 1:
+                micro = subsec_int * 100_000  # tenths
+            elif len(subsec) == 2:
+                micro = subsec_int * 10_000   # hundredths
+            elif len(subsec) == 3:
+                micro = subsec_int * 1_000    # thousandths
+            else:
+                # If more than 3 digits, treat as microseconds directly (rare)
+                micro = subsec_int
+            media_file.timestamp = media_file.timestamp.replace(microsecond=micro)
+        except Exception:
+            pass
 
     # Apple QuickTime from iPhone
     elif 'comapplequicktimecreationdate' in media_file.raw_metadata:
