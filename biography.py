@@ -33,10 +33,25 @@ def handle_inspect_folder(args):
         if media_file:
             media_files.append(media_file)
     media_files.sort(key=lambda mf: (mf.timestamp if mf.timestamp else datetime.min))
-    print(f"{'Filename':60} {'Type':20} {'EXIF Timestamp':30} {'Camera Model':40} {'Suggested Filename':40}")
-    print("-" * 190)
+    print(f"{'Filename':70} {'Type':20} {'EXIF Timestamp':30} {'Camera Model':40} {'Suggested Filename':40}")
+    print("-" * 200)
     for media_file in media_files:
-        print(f"{media_file.fq_path:60} {media_file.media_type.name:20} {str(media_file.timestamp):30} {media_file.camera:40} {media_file.suggested_filename:40}")
+        print(f"{media_file.fq_path:70} {media_file.media_type.name:20} {str(media_file.timestamp):30} {media_file.camera:40} {media_file.suggested_filename:40}")
+
+    # If --rename option is set, prompt user and rename files
+    if hasattr(args, 'rename') and args.rename:
+        confirm = input("Rename all files to suggested_filename? Type 'yes' to confirm: ")
+        if confirm.strip().lower() == "yes":
+            for media_file in media_files:
+                if media_file.fq_path != media_file.suggested_filename:
+                    try:
+                        os.rename(media_file.fq_path, os.path.join(os.path.dirname(media_file.fq_path), media_file.suggested_filename))
+                        print(f"Renamed: {media_file.fq_path} -> {media_file.suggested_filename}")
+                    except Exception as e:
+                        print(f"Error renaming {media_file.fq_path}: {e}")
+            print("Files renamed.")
+        else:
+            print("No files were renamed.")
 
 def main():
 
@@ -50,6 +65,7 @@ def main():
 
     inspect_parser = subparsers.add_parser("list", help="List media files in given folder.")
     inspect_parser.add_argument("folder", help="Folder to list")
+    inspect_parser.add_argument("--rename", action="store_true", help="Rename files to suggested_filename after listing")
     inspect_parser = subparsers.add_parser("inspect", help="Inspect given media file.")
     inspect_parser.add_argument("file", help="File to inspect")
 
