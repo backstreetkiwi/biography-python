@@ -9,7 +9,6 @@ class Command:
         self.required_attrs = required_attrs
         self.handler = handler
 
-
 def handle_inspect_file(args):
     if not os.path.isfile(args.file):
         print(f"Error: '{args.file}' is not a valid file.")
@@ -19,7 +18,6 @@ def handle_inspect_file(args):
     print(f"{media_file}")
     for key, value in media_file.raw_metadata.items():
         print(f"{key:<50}: {value}")
-
 
 def handle_inspect_folder(args):
     if not os.path.isdir(args.folder):
@@ -35,11 +33,23 @@ def handle_inspect_folder(args):
     media_files.sort(key=lambda mf: (mf.timestamp if mf.timestamp else datetime.min))
     print(f"{'Filename':70} {'Type':20} {'EXIF Timestamp':30} {'Camera Model':40} {'Suggested Filename':40}")
     print("-" * 200)
+    suggested_filenames = set()
+    at_least_one_duplicate = False
     for media_file in media_files:
-        print(f"{media_file.fq_path:70} {media_file.media_type.name:20} {str(media_file.timestamp):30} {media_file.camera:40} {media_file.suggested_filename:40}")
+        if media_file.suggested_filename in suggested_filenames:
+            print(f"{media_file.fq_path:70} {media_file.media_type.name:20} {str(media_file.timestamp):30} {media_file.camera:40} {media_file.suggested_filename:40} DUPLICATE !!!")
+            at_least_one_duplicate = True
+        else:
+            print(f"{media_file.fq_path:70} {media_file.media_type.name:20} {str(media_file.timestamp):30} {media_file.camera:40} {media_file.suggested_filename:40}")
+        suggested_filenames.add(media_file.suggested_filename)
 
     # If --rename option is set, prompt user and rename files
     if hasattr(args, 'rename') and args.rename:
+
+        if at_least_one_duplicate:
+            print("Error: Duplicate suggested filenames found. Cannot rename files.")
+            return
+
         confirm = input("Rename all files to suggested_filename? Type 'yes' to confirm: ")
         if confirm.strip().lower() == "yes":
             for media_file in media_files:

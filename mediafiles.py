@@ -5,10 +5,10 @@ from PIL import Image
 from PIL.ExifTags import TAGS
 from pillow_heif import register_heif_opener
 import piexif
-from datetime import datetime
+from datetime import datetime, timedelta
+import re
 
 register_heif_opener()
-
 
 class MediaType:
     def __init__(self, name: str, extensions: list[str], standard_extension: str, mimetype: str, has_exif: bool = False):
@@ -22,16 +22,82 @@ class MediaType:
         return (f"MediaType(name={self.name!r}, extensions={self.extensions!r}, "
                 f"standard_extension={self.standard_extension!r}, mimetype={self.mimetype!r}, has_exif={self.has_exif!r})")
 
-
 class MediaFile:
+
+    fq_path: str
+    media_type: MediaType
+    timestamp: datetime | None
+    raw_metadata: Dict[str, str]
+
     def __init__(self, fq_path: str, media_type: MediaType, timestamp: datetime=None, raw_metadata: Dict[str, str] = None):
         self.fq_path = fq_path
         self.media_type = media_type
+        self.timestamp = timestamp
         self.raw_metadata = raw_metadata if raw_metadata is not None else {}
+
+    def set_timestamp_from_raw_metadata(self):
+        """
+        Sets the timestamp of the MediaFile instance from its raw metadata.
+        """
+
+        # Default
+        self.timestamp = None
+
+        # No metadata
+        if not self.raw_metadata:
+            return
+        
+        # EXIF
+        if 'DateTimeOriginal' in self.raw_metadata:
+            self.timestamp = get_exif_datetime(self.raw_metadata['DateTimeOriginal'])
+
+        if 'SubsecTimeOriginal' in self.raw_metadata and self.raw_metadata['SubsecTimeOriginal'] is not None:
+            subsec = self.raw_metadata['SubsecTimeOriginal']
+            try:
+                subsec_int = int(subsec)
+                # Scale to microseconds based on digit count
+                if len(subsec) == 1:
+                    micro = subsec_int * 100_000  # tenths
+                elif len(subsec) == 2:
+                    micro = subsec_int * 10_000   # hundredths
+                elif len(subsec) == 3:
+                    micro = subsec_int * 1_000    # thousandths
+                else:
+                    # If more than 3 digits, treat as microseconds directly (rare)
+                    micro = subsec_int
+                self.timestamp = self.timestamp.replace(microsecond=micro)
+            except Exception:
+                pass
+
+        # Apple QuickTime from iPhone
+        elif 'comapplequicktimecreationdate' in self.raw_metadata:
+            self.timestamp = get_apple_quicktime_creation_date(self.raw_metadata['comapplequicktimecreationdate'])
+
+        # MP4 from iPhone
+        elif 'recorded_date' in self.raw_metadata:
+            self.timestamp = get_apple_quicktime_creation_date(self.raw_metadata['recorded_date'])
+
+        # Older AVI format "mastered_date"
+        elif 'mastered_date' in self.raw_metadata:
+            self.timestamp = get_avi_mastered_date(self.raw_metadata['mastered_date'])
+
+        # Older format "encoded_date"
+        elif 'encoded_date' in self.raw_metadata:
+            self.timestamp = get_encoded_date_creation_date(self.raw_metadata['encoded_date'])
+
+        # Biography legacy filename format: "2018-03-30--10-33-00---e49cf080bf9c11265608178f1addd0804414f8e4"
+        elif get_biography_creation_date(os.path.basename(self.fq_path)):
+            print("Found legacy biography creation date in filename")
+            self.timestamp = get_biography_creation_date(os.path.basename(self.fq_path))
+
+        elif 'file_last_modification_date__local' in self.raw_metadata:
+            self.timestamp = get_file_last_modification_date__local(self.raw_metadata['file_last_modification_date__local'])
+
+
+
 
     def __repr__(self):
         return f"MediaFile(fq_path={self.fq_path!r}, timestamp={self.timestamp!r}, media_type={self.media_type!r})"
-
 
 MEDIA_TYPES = [
     MediaType(name="JPEG Image", extensions=["jpg", "jpeg"], standard_extension="jpeg", mimetype="image/jpeg", has_exif=True),
@@ -41,7 +107,6 @@ MEDIA_TYPES = [
     MediaType(name="AVI Video", extensions=["avi"], standard_extension="avi", mimetype="video/x-msvideo", has_exif=False),
     MediaType(name="MPEG Video", extensions=["mpg", "mpeg"], standard_extension="mpg", mimetype="video/mpeg", has_exif=False),
 ]
-
 
 def get_media_type(filename: str) -> MediaType | None:
     """
@@ -53,24 +118,27 @@ def get_media_type(filename: str) -> MediaType | None:
             return media_type
     return None
 
-
-def create_media_file(fq_path: str):
+def create_media_file(fq_path: str) -> MediaFile | None:
     """
     Creates a MediaFile instance for the given file path.
     """
+
+    # Determine the media type based on the file extension.
+    # If the media type is not recognized, return None straight away.    
     media_type = get_media_type(fq_path)
     if media_type is None:
         return None
     media_file = MediaFile(fq_path=fq_path, media_type=media_type, raw_metadata=None)
 
-    # Try to extract metadata using the appropriate method
+    # Try to extract metadata using the appropriate method.
+    # There are files which have no EXIF data, but still have metadata that can be extracted using PyMediaInfo.
     if media_type.has_exif:
         media_file.raw_metadata = raw_media_info_exif(media_file)
     else:
         media_file.raw_metadata = raw_media_info_pymediainfo(media_file)
 
     # Set the timestamp from the raw metadata
-    set_timestamp_from_raw_metadata(media_file)
+    media_file.set_timestamp_from_raw_metadata()
 
     # Set the camera model from the raw metadata
     make = media_file.raw_metadata.get('Make', media_file.raw_metadata.get('make', media_file.raw_metadata.get('comapplequicktimemake', '')))
@@ -85,60 +153,36 @@ def create_media_file(fq_path: str):
 
     return media_file
 
-
-def set_timestamp_from_raw_metadata(media_file: MediaFile):
+def get_biography_creation_date(filename: str) -> datetime | None:
     """
-    Sets the timestamp of the MediaFile instance from its raw metadata.
+    Parses a datetime from a legacy Biography filename like '2018-03-30--10-33-00---e49cf080bf9c11265608178f1addd0804414f8e4'
+    and returns a datetime object.
     """
-
-    # Default
-    media_file.timestamp = None
-
-    # No metadata
-    if not media_file.raw_metadata:
-        return
-    
-    # EXIF
-    if 'DateTimeOriginal' in media_file.raw_metadata:
-        media_file.timestamp = get_exif_datetime(media_file.raw_metadata['DateTimeOriginal'])
-
-    if 'SubsecTimeOriginal' in media_file.raw_metadata and media_file.raw_metadata['SubsecTimeOriginal'] is not None:
-        subsec = media_file.raw_metadata['SubsecTimeOriginal']
-        try:
-            subsec_int = int(subsec)
-            # Scale to microseconds based on digit count
-            if len(subsec) == 1:
-                micro = subsec_int * 100_000  # tenths
-            elif len(subsec) == 2:
-                micro = subsec_int * 10_000   # hundredths
-            elif len(subsec) == 3:
-                micro = subsec_int * 1_000    # thousandths
-            else:
-                # If more than 3 digits, treat as microseconds directly (rare)
-                micro = subsec_int
-            media_file.timestamp = media_file.timestamp.replace(microsecond=micro)
-        except Exception:
-            pass
-
-    # Apple QuickTime from iPhone
-    elif 'comapplequicktimecreationdate' in media_file.raw_metadata:
-        media_file.timestamp = get_apple_quicktime_creation_date(media_file.raw_metadata['comapplequicktimecreationdate'])
-
-    # Older AVI format "mastered_date"
-    elif 'mastered_date' in media_file.raw_metadata:
-        media_file.timestamp = get_avi_mastered_date(media_file.raw_metadata['mastered_date'])
-
+    match = re.match(r"(\d{4}-\d{2}-\d{2})--(\d{2}-\d{2}-\d{2})", filename)
+    if not match:
+        return None
+    date_part, time_part = match.groups()
+    try:
+        return datetime.strptime(f"{date_part} {time_part}", "%Y-%m-%d %H-%M-%S")
+    except ValueError:
+        return None
 
 def get_exif_datetime(date_str: str) -> datetime | None:
     """
     Reads the EXIF datetime string and returns a datetime object.
     If the string is not in the expected format, returns None.
     """
-    try:
-        return datetime.strptime(date_str, "%Y:%m:%d %H:%M:%S")
-    except ValueError:
+    if not date_str:
         return None
-
+    try:
+        return datetime.strptime(date_str[:19], "%Y:%m:%d %H:%M:%S")
+    except ValueError:
+        try:
+            print(f"Error parsing EXIF date: :{repr(date_str)}:")
+            return datetime.strptime(date_str[:19], "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            print(f"Error parsing EXIF date: :{repr(date_str)}:")
+            return None
 
 def get_apple_quicktime_creation_date(date_str: str) -> datetime | None:
     """
@@ -150,6 +194,16 @@ def get_apple_quicktime_creation_date(date_str: str) -> datetime | None:
     except ValueError:
         return None
 
+def get_encoded_date_creation_date(date_str: str) -> datetime | None:
+    """
+    Reads something like '2018-03-30 10:50:58 UTC' and returns a datetime object.
+    """
+    try:
+        dt = datetime.strptime(date_str, "%Y-%m-%d %H:%M:%S %Z")
+        dt = dt + timedelta(hours=2)
+        return dt.replace(tzinfo=None)
+    except ValueError:
+        return None
 
 def get_avi_mastered_date(date_str: str) -> datetime | None:
     """
@@ -163,6 +217,14 @@ def get_avi_mastered_date(date_str: str) -> datetime | None:
     except Exception:
         return None
 
+def get_file_last_modification_date__local(date_str: str) -> datetime | None:
+    """
+    Reads the 'file_last_modification_date__local' date string and returns a datetime object.
+    """
+    try:
+        return datetime.strptime(date_str, "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
 
 def raw_media_info_pymediainfo(media_file: MediaFile):
     """
@@ -174,7 +236,6 @@ def raw_media_info_pymediainfo(media_file: MediaFile):
         if track.track_type == "General":
             return {key: value for key, value in track.__dict__.items()}
     return {}
-
 
 def raw_media_info_exif(media_file: MediaFile):
     """
